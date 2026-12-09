@@ -188,7 +188,7 @@ def add_uvs(sh, cx_front):
     return (y0, y1, z0, z1, span)
 
 
-ALLOWED = re.compile(r"^(pelvis|spine_\d|neck_0|clavicle.*|scapula.*|arm_upper_[LR].*|leg_upper_[LR].*)$")  # sleeves stop above the elbow
+ALLOWED = re.compile(r"^(pelvis|spine_\d|neck_0|clavicle.*|scapula.*|arm_(upper|lower)_[LR].*|elbow_helper_[LR]|leg_upper_[LR].*)$")
 
 
 def allowed_bone(arm, name):
@@ -264,7 +264,6 @@ def transfer_weights(sh, src, arm):
                 if sh.vertex_groups[gi].name.startswith("leg_"): sh.vertex_groups[gi].add([v.index], w * (1 - t), "REPLACE")
             pelvis.add([v.index], ws.get(pelvis.index, 0) + leg * t, "REPLACE")
     bpy.ops.object.select_all(action="DESELECT"); sh.select_set(True); bpy.context.view_layer.objects.active = sh
-    rig_sleeves(sh, arm)
     bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
     bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=8)  # fabric stretches, not tears
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -321,8 +320,16 @@ def main():
         for md in o.modifiers:
             if md.type == "ARMATURE": md.object = arm
     texture_rem(rem)
-    body = next(o for o in rem if o.name.startswith("familiar_wip_familiar"))
-    transfer_weights(sh, body, arm)
+    # weights from Valve's own coat (the non-simulated version): its sleeves and shoulders were weighted by
+    # their artists for these animations, and the shirt is a bigger version of the same shape
+    coat = [o for o in import_dmx(f"{W}/dec_wip/familiar_wip_8inf_clothes_nosim9.dmx") if o.type == "MESH" and o.name != "smd_bone_vis"][0]
+    mats = [m.name.split(".")[0] for m in coat.data.materials]
+    bm = bmesh.new(); bm.from_mesh(coat.data)  # keep the coat cloth only, not the watch or the nightcap
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if mats[f.material_index] != "familiar_clothes" or f.calc_center_median().z > 38], context="FACES")
+    bm.to_mesh(coat.data); bm.free()
+    transfer_weights(sh, coat, arm)
+    for o in [o for o in bpy.data.objects if o.name.startswith(("familiar_wip_8inf_clothes_nosim", "smd_bone_vis"))]:
+        bpy.data.objects.remove(o, do_unlink=True)
     sh.parent = arm; sh.matrix_parent_inverse = arm.matrix_world.inverted()
     am = sh.modifiers.new("arm", "ARMATURE"); am.object = arm
     print("SHIRT verts", len(sh.data.vertices), "faces", len(sh.data.polygons), "groups", len(sh.vertex_groups), "bounds", [round(b, 1) for b in bounds])
