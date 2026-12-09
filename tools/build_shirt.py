@@ -14,7 +14,7 @@ W = sys.argv[sys.argv.index("--") + 1]
 P = dict(  # all in model units (inches)
     neck_z=37.0, neck_r=5.2, shoulder_z=33.5, hem_z=6.0,
     ease=4.2, flare=0.32, flare_from=21.0,
-    sleeve_len=0.42, sleeve_ease=2.2, sleeve_flare=1.4, sleeve_follow=(0.12, 0.5),
+    sleeve_len=0.55, sleeve_ease=2.2, sleeve_flare=1.4, sleeve_blend=(-1.0, 3.0),
     voxel=0.55, smooth_iters=12, thickness=0.3, hem_follow_from=16.0,
 )
 TO_MODEL = Matrix.Rotation(math.radians(90), 4, "Z") @ Matrix.Scale(39.37, 4)  # glTF -> model space
@@ -111,6 +111,7 @@ def tube(rings_xyz, name):
 
 
 SLEEVES = []  # (start, direction, length) per sleeve, set by build_geometry
+SLEEVE_R = []  # outer radius per sleeve
 
 
 def build_geometry(pts):
@@ -138,6 +139,7 @@ def build_geometry(pts):
             srings.append([c + (u * math.cos(a) + w * math.sin(a)) * R for a in (2 * math.pi * k / 24 for k in range(24))])
         parts.append(tube(srings, f"sleeve{side}"))
         sleeves.append((start, v, L + 3.0))
+        SLEEVE_R.append(R1)
     SLEEVES[:] = sleeves
     # union by voxel remesh, then smooth
     bpy.ops.object.select_all(action="DESELECT")
@@ -196,25 +198,38 @@ def allowed_bone(arm, name):
     return b.name if b else "pelvis"
 
 
-def loosen_sleeves(sh, arm):
-    """A loose sleeve follows the upper arm only partly (SLEEVE_FOLLOW at the shoulder .. at the cuff); the rest
-    stays on the collarbone, so a raised or swinging arm slides inside the sleeve instead of dragging the shirt."""
-    lo, hi = P["sleeve_follow"]
+def rig_sleeves(sh, arm):
+    """Sleeves follow the upper arm fully, like a real tee: weight ramps from 0 just inside the shoulder joint to
+    1 a couple of inches past it, only within the sleeve's radius. Everything else keeps the torso weights, so a
+    raised arm bends the sleeve at the shoulder instead of dragging the whole side of the shirt."""
+    b0, b1 = P["sleeve_blend"]
     for side in "LR":
         bone = arm.data.bones[f"arm_upper_{side}"]
-        s0, v, L = next(sl for sl in SLEEVES if (sl[1].y > 0) == (bone.head_local.y > 0))
-        groups = [g for g in sh.vertex_groups if g.name.startswith(f"arm_upper_{side}")]
-        cla = sh.vertex_groups.get(f"clavicle_{side}") or sh.vertex_groups.new(name=f"clavicle_{side}")
-        gi = {g.index for g in groups}
+        joint = arm.matrix_world @ bone.head_local
+        k = next(i for i, sl in enumerate(SLEEVES) if (sl[1].y > 0) == (bone.head_local.y > 0))
+        s0, v, L = SLEEVES[k]
+        reach = SLEEVE_R[k] + 1.5  # sleeve radius plus the remesh/smooth wobble
+        target = sh.vertex_groups.get(f"arm_upper_{side}") or sh.vertex_groups.new(name=f"arm_upper_{side}")
+        arm_groups = {g.index for g in sh.vertex_groups if g.name.startswith(f"arm_upper_{side}")}
+        n = 0
         for vert in sh.data.vertices:
-            ws = [(g.group, g.weight) for g in vert.groups if g.group in gi]
-            a = sum(w for _, w in ws)
-            if a <= 0: continue
-            t = min(1.0, max(0.0, (vert.co - s0).dot(v) / L))
-            f = lo + (hi - lo) * t
-            for g, w in ws: sh.vertex_groups[g].add([vert.index], w * f, "REPLACE")
-            cw = next((g.weight for g in vert.groups if g.group == cla.index), 0.0)
-            cla.add([vert.index], cw + a * (1 - f), "REPLACE")
+            co = sh.matrix_world @ vert.co
+            t = (co - joint).dot(v)
+            radial = ((co - joint) - v * t).length
+            ws = {g.group: g.weight for g in vert.groups}
+            if t < b0 or radial > reach:
+                f = 0.0
+            else:
+                x = min(1.0, (t - b0) / (b1 - b0)); f = x * x * (3 - 2 * x); n += 1
+            rest = {g: w for g, w in ws.items() if g not in arm_groups}
+            tot = sum(rest.values())
+            if tot <= 0:  # only arm weights: fall back to the collarbone for the torso share
+                cla = sh.vertex_groups.get(f"clavicle_{side}") or sh.vertex_groups.new(name=f"clavicle_{side}")
+                rest, tot = {cla.index: 1.0}, 1.0
+            for g in arm_groups: sh.vertex_groups[g].remove([vert.index])
+            for g, w in rest.items(): sh.vertex_groups[g].add([vert.index], (1 - f) * w / tot, "REPLACE")
+            if f > 0: target.add([vert.index], f, "REPLACE")
+        print("SLEEVE", side, "verts", n, "reach", round(reach, 1))
 
 
 def transfer_weights(sh, src, arm):
@@ -249,7 +264,7 @@ def transfer_weights(sh, src, arm):
                 if sh.vertex_groups[gi].name.startswith("leg_"): sh.vertex_groups[gi].add([v.index], w * (1 - t), "REPLACE")
             pelvis.add([v.index], ws.get(pelvis.index, 0) + leg * t, "REPLACE")
     bpy.ops.object.select_all(action="DESELECT"); sh.select_set(True); bpy.context.view_layer.objects.active = sh
-    loosen_sleeves(sh, arm)
+    rig_sleeves(sh, arm)
     bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
     bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=8)  # fabric stretches, not tears
     bpy.ops.object.mode_set(mode="OBJECT")
