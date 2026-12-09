@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 out = sys.argv[1]
 cu = float(sys.argv[2]) if len(sys.argv) > 2 else 0.5
-cv = float(sys.argv[3]) if len(sys.argv) > 3 else 0.47
+cv = float(sys.argv[3]) if len(sys.argv) > 3 else 0.6
 ph = float(sys.argv[4]) if len(sys.argv) > 4 else 0.28
 W, H = 2048, 1024
 SHIRT = (240, 238, 232)

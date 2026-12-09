@@ -12,7 +12,8 @@ from mathutils.kdtree import KDTree
 
 W = sys.argv[sys.argv.index("--") + 1]
 P = dict(  # all in model units (inches)
-    neck_z=37.0, neck_r=5.2, shoulder_z=33.5, hem_z=6.0,
+    neck_z=37.0, neck_r=5.2, shoulder_z=33.5, hem_z=0.4,
+    train_from=12.0, train=0.9,  # the back of the hem trails behind her on the floor
     ease=4.2, flare=0.32, flare_from=21.0,
     sleeve_len=0.55, sleeve_ease=2.2, sleeve_flare=1.4, sleeve_blend=(-1.0, 3.0),
     voxel=0.55, smooth_iters=12, thickness=0.3, hem_follow_from=16.0,
@@ -126,6 +127,13 @@ def build_geometry(pts):
         aa = a + (P["neck_r"] - a) * s ** 1.6; bb = b + (P["neck_r"] - b) * s ** 1.6
         rings.append([Vector((cx - 1.0 * s + aa * math.cos(t), bb * math.sin(t), zz)) for t in (2 * math.pi * k / N for k in range(N))])
     parts = [tube(rings, "torso")]
+    # train: below train_from the back of the shirt sweeps backward, more the lower it gets
+    z0, cx0, a0, _ = torso_rings(pts)[0]
+    for v in parts[0].data.vertices:
+        d = P["train_from"] - v.co.z
+        back = min(1.0, max(0.0, (cx0 - v.co.x) / a0))
+        if d > 0 and back > 0:
+            v.co.x -= P["train"] * d * d / P["train_from"] * back ** 1.5
     sleeves = []
     for side in (1, -1):
         start, v, r, length = arm_axis(pts, side)
@@ -263,6 +271,9 @@ def transfer_weights(sh, src, arm):
             for gi, w in ws.items():
                 if sh.vertex_groups[gi].name.startswith("leg_"): sh.vertex_groups[gi].add([v.index], w * (1 - t), "REPLACE")
             pelvis.add([v.index], ws.get(pelvis.index, 0) + leg * t, "REPLACE")
+    # The long hem follows the hips (above), so it trails on the floor standing and flies back with her when she
+    # runs. Rejected: root_motion (the hem stays on the floor when Rem jumps or floats, a column of shirt) and an
+    # even blend of both thighs (Rem runs with her legs tucked, so the hem folds up).
     bpy.ops.object.select_all(action="DESELECT"); sh.select_set(True); bpy.context.view_layer.objects.active = sh
     bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
     bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=8)  # fabric stretches, not tears
