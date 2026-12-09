@@ -20,6 +20,14 @@ if pose:
         arm.animation_data_create(); arm.animation_data.action = act
         if hasattr(arm.animation_data, "action_slot") and act.slots: arm.animation_data.action_slot = act.slots[0]
     sc.frame_set(int(float(frame)))
+bones = os.environ.get("BONES")  # "bone:axis:degrees;..." local rotations, to test deformation
+if bones:
+    arm = next(o for o in sc.objects if o.type == "ARMATURE")
+    for spec in bones.split(";"):
+        b, ax, deg = spec.split(":")
+        pb = arm.pose.bones[b]; pb.rotation_mode = "XYZ"
+        r = list(pb.rotation_euler); r["xyz".index(ax)] += math.radians(float(deg)); pb.rotation_euler = r
+    bpy.context.view_layer.update()
 hide = os.environ.get("HIDE")  # regex of object names to leave out (bodygroup variants)
 if hide:
     import re

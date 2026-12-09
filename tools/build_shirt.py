@@ -2,13 +2,11 @@
 
 blender -b -P build_shirt.py -- <work dir>
 
-Works in Valve's model space (the DMX the compiler reads: inches, X forward, Y left, Z up), using
-Rem's original mesh for shape and the glTF export (same vertices, full skin weights) for weights.
-Writes:
-  shirt.blend         shirt in model space, parented to the DMX armature (for the DMX export)
-  shirt_posed.blend   Rem + shirt in glTF space with animations (for pose renders)
+Works in Valve's model space (the decompiled DMX: inches, X forward, Y left, Z up) on Rem's hero
+model familiar_wip (work/dec_wip), whose body mesh carries the real skin weights.
+Writes shirt_wip.blend: Rem (body, head, coat-less clothes) + the skinned shirt on Rem's armature.
 """
-import bpy, bmesh, math, sys, os
+import bpy, bmesh, math, sys, os, re
 from mathutils import Matrix, Vector
 from mathutils.kdtree import KDTree
 
@@ -16,7 +14,7 @@ W = sys.argv[sys.argv.index("--") + 1]
 P = dict(  # all in model units (inches)
     neck_z=37.0, neck_r=5.2, shoulder_z=33.5, hem_z=6.0,
     ease=3.2, flare=0.32, flare_from=21.0,
-    sleeve_len=0.55, sleeve_ease=3.2, sleeve_flare=1.6,
+    sleeve_len=0.55, sleeve_ease=1.8, sleeve_flare=1.0,
     voxel=0.55, smooth_iters=12, thickness=0.3, hem_follow_from=16.0,
 )
 TO_MODEL = Matrix.Rotation(math.radians(90), 4, "Z") @ Matrix.Scale(39.37, 4)  # glTF -> model space
@@ -34,18 +32,25 @@ def import_gltf(path):
     return [o for o in bpy.data.objects if o not in before]
 
 
+def import_dmx(path):
+    before = set(bpy.data.objects)
+    try:
+        bpy.ops.import_scene.smd(filepath=path)
+    except RuntimeError as e:  # the head's flex drivers fail after the mesh is already built
+        print("DMX import warning", path, str(e).splitlines()[-1])
+    return [o for o in bpy.data.objects if o not in before]
+
+
 def body_points():
-    """Rem's body + coat vertices in model space (no head, tail or props)."""
-    objs = import_gltf(f"{W}/export/models/heroes_wip/familiar/familiar.glb")
-    g = next(o for o in objs if o.name == "familiar.familiar")
-    mats = [m.name for m in g.data.materials]
-    keep = set()
-    for p in g.data.polygons:
-        if mats[p.material_index].split(".")[0] in ("familiar_body", "familiar_clothes"):
-            keep.update(p.vertices)
-    pts = [TO_MODEL @ (g.matrix_world @ g.data.vertices[i].co) for i in keep]
-    for o in objs: bpy.data.objects.remove(o, do_unlink=True)
-    return [p for p in pts if p.x > -12.5 and p.z < 38]  # drop tail, hat
+    """Rem's body + pajama coat vertices in model space (no tail, hat or props): sets the shirt's size."""
+    pts = []
+    for f in ("familiar_wip_familiar.dmx", "familiar_wip_static_ui_shirt10.dmx"):
+        objs = import_dmx(f"{W}/dec_wip/{f}")
+        for o in objs:
+            if o.type == "MESH" and o.name != "smd_bone_vis":
+                pts += [o.matrix_world @ v.co for v in o.data.vertices]
+        for o in objs: bpy.data.objects.remove(o, do_unlink=True)
+    return [p for p in pts if p.x > -12.5 and p.z < 38]
 
 
 def torso_rings(pts):
@@ -143,13 +148,16 @@ def build_geometry(pts):
     # open the hem, the neck and the cuffs
     bm = bmesh.new(); bm.from_mesh(sh.data); bm.normal_update()
     cx_top = torso_rings(pts)[-1][1]
-    kill = []
-    for f in bm.faces:
-        c = f.calc_center_median(); n = f.normal
-        if c.z < P["hem_z"] + 0.8 and n.z < -0.5: kill.append(f); continue
-        if c.z > P["neck_z"] - 1.6 and n.z > 0.4 and Vector((c.x - (cx_top - 1.0), c.y)).length < P["neck_r"] + 0.8: kill.append(f); continue
-        for s0, v, L in sleeves:
-            if (c - s0).dot(v) > L - 0.7 and n.dot(v) > 0.5: kill.append(f); break
+    # hem and cuffs: straight cuts; neck: drop the cap faces
+    def cut(co, no):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no, clear_outer=True)
+    cut(Vector((0, 0, P["hem_z"] + 0.6)), Vector((0, 0, -1)))
+    for s0, v, L in sleeves:
+        cut(s0 + v * (L - 0.5), v)
+    bm.normal_update()
+    kill = [f for f in bm.faces
+            if f.normal.z > 0.4 and f.calc_center_median().z > P["neck_z"] - 1.6
+            and Vector((f.calc_center_median().x - (cx_top - 1.0), f.calc_center_median().y)).length < P["neck_r"] + 0.8]
     bmesh.ops.delete(bm, geom=kill, context="FACES")
     bm.to_mesh(sh.data); bm.free()
     for p in sh.data.polygons: p.use_smooth = True
@@ -168,14 +176,23 @@ def add_uvs(sh, cx_front):
         for li in p.loop_indices:
             co = me.vertices[me.loops[li].vertex_index].co
             u = (co.y - (y0 + y1) / 2) / span + 0.5  # model +Y is Rem's left = image right when seen from the front
-            u = 1 - u
             v = (co.z - z0) / span
             me.loops[li].vertex_index
             uv.data[li].uv = (u * 0.5, v) if front else (0.5 + u * 0.5, v)
     return (y0, y1, z0, z1, span)
 
 
-def transfer_weights(sh, src):
+ALLOWED = re.compile(r"^(pelvis|spine_\d|neck_0|clavicle.*|scapula.*|arm_upper_[LR].*|leg_upper_[LR].*)$")  # sleeves stop above the elbow
+
+
+def allowed_bone(arm, name):
+    """A shirt may follow the torso, arms and thighs; anything else (hands, feet, tail) goes to its nearest allowed parent."""
+    b = arm.data.bones.get(name)
+    while b and not ALLOWED.match(b.name): b = b.parent
+    return b.name if b else "pelvis"
+
+
+def transfer_weights(sh, src, arm):
     """Copy skin weights from Rem's body (nearest surface), hem follows the pelvis rather than the legs."""
     # nearest-vertex blend: each shirt vertex takes the inverse-distance mix of its 6 nearest body vertices
     names = [g.name for g in src.vertex_groups]
@@ -189,7 +206,8 @@ def transfer_weights(sh, src):
         hits = kd.find_n(sh.matrix_world @ v.co, 6)
         for _, k, d in hits:
             wd = 1.0 / max(d, 0.05) ** 2
-            for n, w in sw[k]: acc[n] = acc.get(n, 0) + w * wd
+            for n, w in sw[k]:
+                n = allowed_bone(arm, n); acc[n] = acc.get(n, 0) + w * wd
         tot = sum(acc.values()) or 1
         for n, w in acc.items():
             if n not in groups: groups[n] = sh.vertex_groups.new(name=n)
@@ -206,6 +224,9 @@ def transfer_weights(sh, src):
                 if sh.vertex_groups[gi].name.startswith("leg_"): sh.vertex_groups[gi].add([v.index], w * (1 - t), "REPLACE")
             pelvis.add([v.index], ws.get(pelvis.index, 0) + leg * t, "REPLACE")
     bpy.ops.object.select_all(action="DESELECT"); sh.select_set(True); bpy.context.view_layer.objects.active = sh
+    bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+    bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=8)  # fabric stretches, not tears
+    bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(lock_active=False)
     used = {gg.group for v in sh.data.vertices for gg in v.groups if gg.weight > 0}
@@ -219,6 +240,23 @@ def material(sh, tex):
     sh.data.materials.clear(); sh.data.materials.append(m)
 
 
+def texture_rem(objs):
+    """Give Rem's imported materials their real colour maps (from the glTF export), for renders only."""
+    import glob
+    for o in objs:
+        if o.type != "MESH": continue
+        for m in o.data.materials:
+            if not m: continue
+            base = m.name.split(".")[0]
+            hits = sorted(glob.glob(f"{W}/export_wip/{base}_color_png_*.png"))
+            if not hits: continue
+            m.use_nodes = True
+            t = m.node_tree.nodes.new("ShaderNodeTexImage"); t.image = bpy.data.images.load(hits[-1])
+            t.image.alpha_mode = "NONE"  # alpha holds a mask, not transparency
+            bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+            m.node_tree.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+
+
 def main():
     reset()
     pts = body_points()
@@ -228,29 +266,26 @@ def main():
     front_cx = torso_rings(pts)[-8][1]
     bounds = add_uvs(sh, front_cx)
     material(sh, f"{W}/shirt_color.png")
-    # weights from the glTF body, moved into model space
-    objs = import_gltf(f"{W}/export/models/heroes_wip/familiar/familiar.glb")  # has materials
-    g = next(o for o in objs if o.name == "familiar.familiar")
-    body = g.copy(); body.data = g.data.copy(); bpy.context.scene.collection.objects.link(body)
-    body.parent = None; body.modifiers.clear(); body.matrix_world = TO_MODEL @ g.matrix_world
-    mats = [m.name for m in body.data.materials]
-    bm = bmesh.new(); bm.from_mesh(body.data)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if mats[f.material_index].split(".")[0] != "familiar_body"], context="FACES")
-    bm.to_mesh(body.data); bm.free()
-    bpy.context.view_layer.update()
-    transfer_weights(sh, body)
-    bpy.data.objects.remove(body, do_unlink=True)
-    for o in objs: bpy.data.objects.remove(o, do_unlink=True)
-    objs = import_gltf(f"{W}/export_anim/models/heroes_wip/familiar/familiar.glb")  # has animations
-    garm = next(o for o in objs if o.type == "ARMATURE")
+    # Rem as the game builds the I<3NY version: body, head, the coat-less clothes (nightcap, watch)
+    rem = []
+    for f in ("familiar_wip_familiar.dmx", "familiar_wip_head5.dmx", "familiar_wip_8inf_clothes_no_shirt11.dmx"):
+        rem += import_dmx(f"{W}/dec_wip/{f}")
+    arm = next(o for o in rem if o.type == "ARMATURE")
+    for o in [o for o in rem if o.type == "ARMATURE" and o is not arm] + [o for o in bpy.data.objects if o.name.startswith("smd_bone_vis")]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    rem = [o for o in bpy.data.objects if o.type == "MESH" and o is not sh]
+    for o in rem:
+        if o.parent is not arm:
+            mw = o.matrix_world.copy(); o.parent = arm; o.matrix_world = mw
+        for md in o.modifiers:
+            if md.type == "ARMATURE": md.object = arm
+    texture_rem(rem)
+    body = next(o for o in rem if o.name.startswith("familiar_wip_familiar"))
+    transfer_weights(sh, body, arm)
+    sh.parent = arm; sh.matrix_parent_inverse = arm.matrix_world.inverted()
+    am = sh.modifiers.new("arm", "ARMATURE"); am.object = arm
     print("SHIRT verts", len(sh.data.vertices), "faces", len(sh.data.polygons), "groups", len(sh.vertex_groups), "bounds", [round(b, 1) for b in bounds])
-    # posed preview copy in glTF space, on the animated armature
-    sh.matrix_world = TO_MODEL.inverted() @ sh.matrix_world
-    bpy.context.view_layer.objects.active = sh; sh.select_set(True)
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    sh.parent = garm; sh.matrix_parent_inverse = garm.matrix_world.inverted()
-    am = sh.modifiers.new("arm", "ARMATURE"); am.object = garm
-    bpy.ops.wm.save_as_mainfile(filepath=f"{W}/shirt_posed.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=f"{W}/shirt_wip.blend")
 
 
 main()
