@@ -13,7 +13,7 @@ from mathutils.kdtree import KDTree
 W = sys.argv[sys.argv.index("--") + 1]
 P = dict(  # all in model units (inches)
     neck_z=37.0, neck_r=5.2, shoulder_z=33.5, hem_z=6.0,
-    ease=3.2, flare=0.32, flare_from=21.0,
+    ease=4.2, flare=0.32, flare_from=21.0,
     sleeve_len=0.55, sleeve_ease=1.8, sleeve_flare=1.0,
     voxel=0.55, smooth_iters=12, thickness=0.3, hem_follow_from=16.0,
 )
