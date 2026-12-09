@@ -14,7 +14,7 @@ W = sys.argv[sys.argv.index("--") + 1]
 P = dict(  # all in model units (inches)
     neck_z=37.0, neck_r=5.2, shoulder_z=33.5, hem_z=6.0,
     ease=4.2, flare=0.32, flare_from=21.0,
-    sleeve_len=0.55, sleeve_ease=1.8, sleeve_flare=1.0,
+    sleeve_len=0.42, sleeve_ease=2.2, sleeve_flare=1.4, sleeve_follow=(0.12, 0.5),
     voxel=0.55, smooth_iters=12, thickness=0.3, hem_follow_from=16.0,
 )
 TO_MODEL = Matrix.Rotation(math.radians(90), 4, "Z") @ Matrix.Scale(39.37, 4)  # glTF -> model space
@@ -110,6 +110,9 @@ def tube(rings_xyz, name):
     return ob
 
 
+SLEEVES = []  # (start, direction, length) per sleeve, set by build_geometry
+
+
 def build_geometry(pts):
     N = 48
     rings = []
@@ -135,6 +138,7 @@ def build_geometry(pts):
             srings.append([c + (u * math.cos(a) + w * math.sin(a)) * R for a in (2 * math.pi * k / 24 for k in range(24))])
         parts.append(tube(srings, f"sleeve{side}"))
         sleeves.append((start, v, L + 3.0))
+    SLEEVES[:] = sleeves
     # union by voxel remesh, then smooth
     bpy.ops.object.select_all(action="DESELECT")
     for o in parts: o.select_set(True)
@@ -192,6 +196,27 @@ def allowed_bone(arm, name):
     return b.name if b else "pelvis"
 
 
+def loosen_sleeves(sh, arm):
+    """A loose sleeve follows the upper arm only partly (SLEEVE_FOLLOW at the shoulder .. at the cuff); the rest
+    stays on the collarbone, so a raised or swinging arm slides inside the sleeve instead of dragging the shirt."""
+    lo, hi = P["sleeve_follow"]
+    for side in "LR":
+        bone = arm.data.bones[f"arm_upper_{side}"]
+        s0, v, L = next(sl for sl in SLEEVES if (sl[1].y > 0) == (bone.head_local.y > 0))
+        groups = [g for g in sh.vertex_groups if g.name.startswith(f"arm_upper_{side}")]
+        cla = sh.vertex_groups.get(f"clavicle_{side}") or sh.vertex_groups.new(name=f"clavicle_{side}")
+        gi = {g.index for g in groups}
+        for vert in sh.data.vertices:
+            ws = [(g.group, g.weight) for g in vert.groups if g.group in gi]
+            a = sum(w for _, w in ws)
+            if a <= 0: continue
+            t = min(1.0, max(0.0, (vert.co - s0).dot(v) / L))
+            f = lo + (hi - lo) * t
+            for g, w in ws: sh.vertex_groups[g].add([vert.index], w * f, "REPLACE")
+            cw = next((g.weight for g in vert.groups if g.group == cla.index), 0.0)
+            cla.add([vert.index], cw + a * (1 - f), "REPLACE")
+
+
 def transfer_weights(sh, src, arm):
     """Copy skin weights from Rem's body (nearest surface), hem follows the pelvis rather than the legs."""
     # nearest-vertex blend: each shirt vertex takes the inverse-distance mix of its 6 nearest body vertices
@@ -224,6 +249,7 @@ def transfer_weights(sh, src, arm):
                 if sh.vertex_groups[gi].name.startswith("leg_"): sh.vertex_groups[gi].add([v.index], w * (1 - t), "REPLACE")
             pelvis.add([v.index], ws.get(pelvis.index, 0) + leg * t, "REPLACE")
     bpy.ops.object.select_all(action="DESELECT"); sh.select_set(True); bpy.context.view_layer.objects.active = sh
+    loosen_sleeves(sh, arm)
     bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
     bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=8)  # fabric stretches, not tears
     bpy.ops.object.mode_set(mode="OBJECT")

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseKV3Text } from '../../../truejectiles/src/kv3text.js';
-import { encodeKV3, collectFlaggedStrings, Flag, resource } from '../../../truejectiles/src/kv3.js';
+import { encodeKV3, collectFlaggedStrings, Flag, resource, double } from '../../../truejectiles/src/kv3.js';
 import { resourceId } from '../../../truejectiles/src/vpcf.js';
 import { encodeVtex } from '../../../truejectiles/src/vtex.js';
 
@@ -36,6 +36,10 @@ value.m_materialName = MAT;
 const seen = new Set();
 for (const p of value.m_textureParams) {
   if (SLOTS[p.m_name]) { p.m_pValue = resource(SLOTS[p.m_name]); seen.add(p.m_name); }
+}
+// the NPR outline: the coat's is a dusty red, which shows wherever the shirt folds through itself
+for (const p of value.m_vectorParams) {
+  if (p.m_name === 'g_vSolidOutlineTint') p.m_value = [0.42, 0.42, 0.45, 1.0].map(double);
 }
 if (seen.size !== Object.keys(SLOTS).length) throw new Error('missing texture slots: ' + Object.keys(SLOTS).filter((k) => !seen.has(k)));
 
