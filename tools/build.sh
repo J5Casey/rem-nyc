@@ -27,7 +27,7 @@ step source;   mkdir -p "$SRC/materials/rebuild"
                "$M/.venv/bin/python" "$T/make_vmdl.py" "$W/dec_wip/familiar_wip.vmdl" "$SRC/familiar_wip.vmdl" \
                  --nyshirt models/heroes_wip/familiar/familiar_wip_nyshirt.dmx \
                  ${CLOTH:+--proxy models/heroes_wip/familiar/familiar_wip_nyshirt_proxy.dmx} >/dev/null
-step compile;  while ps -eo args | grep -qi "[d]eadlock.exe"; do sleep 30; done  # never compile (GPU) while the game runs
+step compile;  while ps -eo comm | grep -qix "deadlock.exe"; do sleep 30; done  # never compile (GPU) while the game runs
                rm -f "$OUT/familiar_wip.vmdl_c"
                "$T/rc.sh" -i "Z:$(echo "$SRC/familiar_wip.vmdl" | tr / '\\')" > "$W/compile.log" || true
                test -s "$OUT/familiar_wip.vmdl_c" || { echo "compile failed, see $W/compile.log"; exit 1; }
