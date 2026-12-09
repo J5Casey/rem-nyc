@@ -20,6 +20,11 @@ if pose:
         arm.animation_data_create(); arm.animation_data.action = act
         if hasattr(arm.animation_data, "action_slot") and act.slots: arm.animation_data.action_slot = act.slots[0]
     sc.frame_set(int(float(frame)))
+hide = os.environ.get("HIDE")  # regex of object names to leave out (bodygroup variants)
+if hide:
+    import re
+    for o in sc.objects:
+        if o.type == "MESH" and re.search(hide, o.name): o.hide_render = True
 meshes = [o for o in sc.objects if o.type == "MESH" and not o.hide_render]
 pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box]
 lo = mathutils.Vector([min(p[i] for p in pts) for i in range(3)]); hi = mathutils.Vector([max(p[i] for p in pts) for i in range(3)])
