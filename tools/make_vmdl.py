@@ -4,6 +4,7 @@ import sys, argparse, keyvalues3 as kv3
 ap = argparse.ArgumentParser(); ap.add_argument("src"); ap.add_argument("out")
 ap.add_argument("--drop", default=""); ap.add_argument("--meshes", default="all")
 ap.add_argument("--nyshirt", help="DMX path (as the compiler sees it) of the shirt: swap the coat for it")
+ap.add_argument("--proxy", help="cloth proxy DMX path for the shirt; without it the cloth simulation is dropped")
 a = ap.parse_args()
 d = kv3.read(a.src)
 root = d.value["rootNode"]
@@ -26,7 +27,12 @@ if a.nyshirt:
     COAT = lambda m: m.startswith(("clothes", "8inf_clothes_nosim", "static_ui_shirt"))
     ADD = ["8inf_clothes_no_shirt", "nyshirt"]
     sfx = lambda lod: "" if lod == 0 else f"_lod{lod}"
-    root["children"] = [c for c in root["children"] if c["_class"] not in ("ClothProxyMeshList", "Softbody")]
+    if a.proxy:  # keep Valve's cloth settings (bone colliders, the tail chain) with the shirt's own proxy
+        for c in root["children"]:
+            if c["_class"] == "ClothProxyMeshList":
+                c["children"][0]["filename"] = a.proxy; c["children"][0]["name"] = "nyshirt_proxy"
+    else:
+        root["children"] = [c for c in root["children"] if c["_class"] not in ("ClothProxyMeshList", "Softbody")]
     nlod = next(len(c["children"]) for c in root["children"] if c["_class"] == "LODGroupList")
     for c in root["children"]:
         if c["_class"] == "RenderMeshList":
@@ -50,5 +56,11 @@ if a.nyshirt:
             for lod, g in enumerate(c["children"]):
                 refs = [r for r in g["mesh_references"] if not COAT(r["mesh_name"]) and r["mesh_name"] != "8inf_clothes_no_shirt"]
                 g["mesh_references"] = refs + [{"mesh_name": n + sfx(lod)} for n in ADD]
+def esc(v):  # the keyvalues3 writer does not escape quotes inside strings
+    if isinstance(v, str): return v.replace('"', '\\"')
+    if isinstance(v, list): return [esc(x) for x in v]
+    if isinstance(v, dict): return {k: esc(x) for k, x in v.items()}
+    return v
+d.value = esc(d.value)
 kv3.write(d, a.out)
 print("wrote", a.out, [c["_class"] for c in root["children"]])
