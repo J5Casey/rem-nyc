@@ -43,15 +43,13 @@ if a.nyshirt:
                 for name, fn in (("8inf_clothes_no_shirt", base["filename"]), ("nyshirt", a.nyshirt)):
                     m = dict(base); m.update(name=name + sfx(lod), filename=fn.replace(".dmx", sfx(lod) + ".dmx")); c["children"].append(m)
         if c["_class"] == "BodyGroupList":
-            # the shirt gets its own always-on body group: adding it to every existing choice pushes a
-            # choice past ~20 meshes, which crashes the compiler
+            # the shirt goes INTO Valve's existing choices; never add a body group. In a match the server
+            # sends other players' visible parts as a mask built from Valve's model, so an extra group is
+            # always off for them (Rem showed naked to everyone but herself). The UI choice gets LOD0 only.
             for bg in c["children"]:
                 for ch in bg["children"]:
                     ch["meshes"] = [m for m in ch["meshes"] if not COAT(m) and m != "8inf_clothes_no_shirt"]
-            bg0 = c["children"][0]
-            c["children"].append({"_class": "BodyGroup", "name": "nyshirt", "children": [
-                {"_class": "BodyGroupChoice", "name": "on", "meshes": [n + sfx(l) for l in range(nlod) for n in ADD]}],
-                **{k: v for k, v in bg0.items() if k not in ("_class", "name", "children")}})
+                    ch["meshes"] += ADD if ch["name"] == "head_ui" else [n + sfx(l) for l in range(nlod) for n in ADD]
         if c["_class"] == "LODGroupList":
             for lod, g in enumerate(c["children"]):
                 refs = [r for r in g["mesh_references"] if not COAT(r["mesh_name"]) and r["mesh_name"] != "8inf_clothes_no_shirt"]
