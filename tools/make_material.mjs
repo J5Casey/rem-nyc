@@ -6,10 +6,10 @@
 // Writes <out>/models/heroes_wip/familiar/materials/familiar_nyshirt.vmat_c and _color_png.vtex_c.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseKV3Text } from '../../../truejectiles/src/kv3text.js';
-import { encodeKV3, collectFlaggedStrings, Flag, resource, double } from '../../../truejectiles/src/kv3.js';
-import { resourceId } from '../../../truejectiles/src/vpcf.js';
-import { encodeVtex } from '../../../truejectiles/src/vtex.js';
+import { parseKV3Text } from '../kit/js/kv3text.js';
+import { encodeKV3, collectFlaggedStrings, Flag, resource, double } from '../kit/js/kv3.js';
+import { resourceId } from '../kit/js/vpcf.js';
+import { encodeVtex } from '../kit/js/vtex.js';
 
 const [coatPath, dataText, rgbaPath, W, H, outDir] = process.argv.slice(2);
 const DIR = 'models/heroes_wip/familiar/materials';

@@ -2,7 +2,7 @@
 # Render the built mod (work/mod) as the game would animate it: decode the compiled model with Source2Viewer,
 # play real clips, render headless. verify.sh "<clip>:<frame> ..." [angles]  -> work/shots/v_*.png
 set -euo pipefail
-T=$(cd "$(dirname "$0")" && pwd); W=$(dirname "$T")/work; S=$T/../../../tools/s2v/Source2Viewer-CLI
+T=$(cd "$(dirname "$0")" && pwd); W=$(dirname "$T")/work; S=$T/../kit/s2v/Source2Viewer-CLI
 POSES=${1:-"weapon_run_n:6 ability_stand_cast:12"}; ANGLES=${2:-"0 330"}
 clips=$(for p in $POSES; do echo "${p%%:*}"; done | sort -u | paste -sd,)
 rm -rf "$W/export_mod"; (cd "$W/mod" && nice "$S" -i models/heroes_wip/familiar/familiar_wip.vmdl_c \

@@ -4,7 +4,7 @@
 # Tools, Wine, Xvfb and the CS2 Workshop Tools. Output: work/out/pak01_dir.vpk
 set -euo pipefail
 T=$(cd "$(dirname "$0")" && pwd); M=$(dirname "$T"); W=$M/work
-S=$M/../../tools/s2v/Source2Viewer-CLI
+S=$M/kit/s2v/Source2Viewer-CLI
 CS2="$HOME/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive"
 SRC="$CS2/content/csgo_addons/remnyc/models/heroes_wip/familiar"; OUT="$CS2/game/csgo_addons/remnyc/models/heroes_wip/familiar"
 step() { echo "== $*"; }
